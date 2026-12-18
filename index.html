@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>XAUUSD / BTCUSD AI Desk</title>
-  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="https://s3.tradingview.com/tv.js"></script>
   <style>
     :root {
       --bg: #0b0e14;
@@ -13,8 +13,6 @@
       --text: #e6edf3;
       --muted: #8b949e;
       --gold: #f0b90b;
-      --green: #16a34a;
-      --red: #dc2626;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -28,7 +26,6 @@
     #chart-pane {
       width: 70%;
       height: 100%;
-      position: relative;
       border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
@@ -42,20 +39,24 @@
       align-items: center;
       justify-content: space-between;
       font-size: 14px;
+      gap: 12px;
     }
     #symbol-badge {
       font-weight: 700;
       color: var(--gold);
       letter-spacing: 0.5px;
     }
-    #hud { color: var(--muted); font-size: 12px; }
-    #chart-wrap { position: relative; flex: 1; width: 100%; }
-    #tv-chart { width: 100%; height: 100%; }
-    #overlay-canvas {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      z-index: 5;
+    #hud {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #tv-widget-container {
+      flex: 1;
+      width: 100%;
+      height: 100%;
     }
     #chat-pane {
       width: 30%;
@@ -127,13 +128,10 @@
 <body>
   <section id="chart-pane">
     <div id="topbar">
-      <span id="symbol-badge">XAUUSD</span>
+      <span id="symbol-badge">XAUUSD (Gold)</span>
       <span id="hud">EMA 200: -- | RSI: --</span>
     </div>
-    <div id="chart-wrap">
-      <div id="tv-chart"></div>
-      <canvas id="overlay-canvas"></canvas>
-    </div>
+    <div id="tv-widget-container"></div>
   </section>
 
   <aside id="chat-pane">
@@ -142,7 +140,7 @@
       <button id="save-key" type="button">Save</button>
     </div>
     <div id="messages">
-      <div class="msg ai">Ask about XAUUSD (Gold) or BTCUSD (Bitcoin). Mentioning either symbol switches the chart immediately.</div>
+      <div class="msg ai">Ask about XAUUSD (Gold) or BTCUSD (Bitcoin). Mentioning either symbol switches the TradingView chart automatically.</div>
     </div>
     <form id="composer">
       <textarea id="prompt" placeholder="Analyze XAUUSD or BTCUSD..."></textarea>
@@ -152,121 +150,44 @@
 
   <script>
     const SYMBOL_MAP = {
-      XAUUSD: { base: 3685, step: 2.5, label: 'XAUUSD (Gold)' },
-      BTCUSD: { base: 89000, step: 350, label: 'BTCUSD (Bitcoin)' }
+      XAUUSD: { tv: 'OANDA:XAUUSD', label: 'XAUUSD (Gold)' },
+      BTCUSD: { tv: 'BINANCE:BTCUSDT', label: 'BTCUSD (Bitcoin)' }
     };
     let activeSymbol = 'XAUUSD';
-    let latestLevels = null;
-    let barsBySymbol = { XAUUSD: [], BTCUSD: [] };
-    let warnedFallback = { XAUUSD: false, BTCUSD: false };
 
     function detectSymbol(text) {
       const t = text.toUpperCase();
-      if (/\b(BTC|BTCUSD|BITCOIN)\b/.test(t)) return 'BTCUSD';
+      if (/\b(BTC|BTCUSD|BTCUSDT|BITCOIN)\b/.test(t)) return 'BTCUSD';
       if (/\b(XAU|XAUUSD|GOLD)\b/.test(t)) return 'XAUUSD';
       return null;
     }
 
-    const chartContainer = document.getElementById('tv-chart');
-    const overlay = document.getElementById('overlay-canvas');
-    const ctx = overlay.getContext('2d');
-
-    const chart = LightweightCharts.createChart(chartContainer, {
-      layout: { background: { color: '#0b0e14' }, textColor: '#8b949e' },
-      grid: { vertLines: { color: '#171e2b' }, horzLines: { color: '#171e2b' } },
-      rightPriceScale: { borderColor: '#232b3b' },
-      timeScale: { borderColor: '#232b3b', timeVisible: true }
-    });
-    const series = chart.addCandlestickSeries({
-      upColor: '#16a34a', downColor: '#dc2626',
-      borderUpColor: '#16a34a', borderDownColor: '#dc2626',
-      wickUpColor: '#16a34a', wickDownColor: '#dc2626'
-    });
-
-    function generateFallbackBars(sym) {
-      const now = Math.floor(Date.now() / 1000) - 100 * 3600;
-      let price = SYMBOL_MAP[sym].base;
-      const bars = [];
-      for (let i = 0; i < 100; i++) {
-        const open = price;
-        const delta = (Math.random() - 0.48) * SYMBOL_MAP[sym].step * 4;
-        const close = +(open + delta).toFixed(2);
-        const high = +(Math.max(open, close) + Math.random() * SYMBOL_MAP[sym].step * 2).toFixed(2);
-        const low = +(Math.min(open, close) - Math.random() * SYMBOL_MAP[sym].step * 2).toFixed(2);
-        bars.push({ time: now + i * 3600, open, high, low, close });
-        price = close;
-      }
-      return bars;
-    }
-
-    async function loadSymbol(sym) {
+    function renderTV(sym) {
       activeSymbol = sym;
-      document.getElementById('symbol-badge').textContent = SYMBOL_MAP[sym].label;
+      const cfg = SYMBOL_MAP[sym];
+      document.getElementById('symbol-badge').textContent = cfg.label;
+      const container = document.getElementById('tv-widget-container');
+      container.innerHTML = '';
 
-      let bars = [];
-      if (sym === 'BTCUSD') {
-        try {
-          const r = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=100');
-          if (r.ok) {
-            const klines = await r.json();
-            bars = klines.map(k => ({
-              time: Math.floor(k[0] / 1000),
-              open: +k[1],
-              high: +k[2],
-              low: +k[3],
-              close: +k[4]
-            }));
-          }
-        } catch {}
+      if (typeof TradingView === 'undefined' || !TradingView.widget) {
+        appendMsg('ai', 'TradingView widget failed to load. Check ad-blockers or network access.');
+        return;
       }
 
-      if (!bars.length) {
-        bars = barsBySymbol[sym].length ? barsBySymbol[sym] : generateFallbackBars(sym);
-        if (sym === 'XAUUSD' && !warnedFallback.XAUUSD) {
-          warnedFallback.XAUUSD = true;
-          appendMsg('ai', 'Live XAUUSD candles need a market data API key/proxy; showing simulated bars around $3,685.');
-        }
-      }
-
-      barsBySymbol[sym] = bars;
-      series.setData(bars);
-      drawOverlay();
-    }
-
-    function drawOverlay() {
-      const rect = chartContainer.getBoundingClientRect();
-      overlay.width = rect.width;
-      overlay.height = rect.height;
-      ctx.clearRect(0, 0, overlay.width, overlay.height);
-      if (!latestLevels) return;
-
-      (latestLevels.fvg || []).forEach(zone => {
-        const yTop = series.priceToCoordinate(zone.top);
-        const yBot = series.priceToCoordinate(zone.bottom);
-        if (yTop == null || yBot == null) return;
-        ctx.fillStyle = zone.type === 'bullish' ? 'rgba(22, 163, 74, 0.18)' : 'rgba(220, 38, 38, 0.18)';
-        ctx.fillRect(0, Math.min(yTop, yBot), overlay.width - 70, Math.abs(yBot - yTop));
-      });
-
-      (latestLevels.liquidity_zones || []).forEach(lz => {
-        const y = series.priceToCoordinate(lz.price);
-        if (y == null) return;
-        ctx.save();
-        ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = lz.type === 'buy_side' ? '#38bdf8' : '#f59e0b';
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(overlay.width - 70, y);
-        ctx.stroke();
-        ctx.restore();
+      new TradingView.widget({
+        autosize: true,
+        symbol: cfg.tv,
+        interval: '60',
+        timezone: 'Asia/Kolkata',
+        theme: 'dark',
+        style: '1',
+        locale: 'en',
+        enable_publishing: false,
+        hide_side_toolbar: false,
+        allow_symbol_change: true,
+        container_id: 'tv-widget-container'
       });
     }
-
-    chart.timeScale().subscribeVisibleTimeRangeChange(drawOverlay);
-    window.addEventListener('resize', () => {
-      chart.applyOptions({ width: chartContainer.clientWidth, height: chartContainer.clientHeight });
-      drawOverlay();
-    });
 
     const keyInput = document.getElementById('api-key');
     const saveBtn = document.getElementById('save-key');
@@ -300,7 +221,7 @@
       appendMsg('user', prompt);
 
       const detected = detectSymbol(prompt);
-      if (detected && detected !== activeSymbol) await loadSymbol(detected);
+      if (detected && detected !== activeSymbol) renderTV(detected);
 
       const apiKey = localStorage.getItem('gemini_api_key') || keyInput.value.trim();
       if (!apiKey) {
@@ -308,14 +229,9 @@
         return;
       }
 
-      const activeBars = barsBySymbol[activeSymbol] || [];
-      const recent = activeBars.slice(-10).map(b => `O:${b.open} H:${b.high} L:${b.low} C:${b.close}`).join(' | ');
-      const lastClose = activeBars.length ? activeBars[activeBars.length - 1].close : SYMBOL_MAP[activeSymbol].base;
-
       const schemaPrompt = `Return ONLY valid JSON matching:
 {"response":"string","levels":{"ema_200":number,"rsi_val":number,"liquidity_zones":[{"type":"buy_side|sell_side","price":number,"strength":"weak|medium|strong"}],"fvg":[{"type":"bullish|bearish","top":number,"bottom":number}]}}
-Active symbol: ${activeSymbol}. Current close: ${lastClose}. Last 10 1h bars: ${recent}.
-Provide specific prices near ${lastClose} so the overlay renders visibly on the chart. User prompt: ${prompt}`;
+Active symbol: ${SYMBOL_MAP[activeSymbol].tv}. User prompt: ${prompt}`;
 
       const models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
       let res, data;
@@ -348,20 +264,16 @@ Provide specific prices near ${lastClose} so the overlay renders visibly on the 
       const clean = match ? match[0] : raw.replace(/```json|```/g, '').trim();
       try {
         const parsed = JSON.parse(clean);
-        latestLevels = parsed.levels || null;
+        const levels = parsed.levels || null;
         document.getElementById('hud').textContent =
-          `EMA 200: ${latestLevels?.ema_200 ?? '--'} | RSI: ${latestLevels?.rsi_val ?? '--'}`;
-        drawOverlay();
+          `EMA 200: ${levels?.ema_200 ?? '--'} | RSI: ${levels?.rsi_val ?? '--'}`;
         appendMsg('ai', parsed.response || clean);
       } catch {
         appendMsg('ai', `Raw reply (not JSON): ${raw || 'Empty response'}`);
       }
     };
 
-    loadSymbol('XAUUSD');
-    setInterval(() => {
-      if (activeSymbol === 'BTCUSD') loadSymbol('BTCUSD');
-    }, 60000);
+    renderTV('XAUUSD');
   </script>
 </body>
 </html>
