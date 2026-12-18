@@ -267,7 +267,7 @@ Return ONLY valid JSON matching:
 {"response":"string","levels":{"ema_200":number,"rsi_val":number,"liquidity_zones":[{"type":"buy_side|sell_side","price":number,"strength":"weak|medium|strong"}],"fvg":[{"type":"bullish|bearish","top":number,"bottom":number}]}}
 User prompt: ${prompt}`;
 
-      const models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
+      const models = ['gemini-3.5-flash-lite'];
       let res, data;
       for (const model of models) {
         for (let attempt = 0; attempt < 3; attempt++) {
