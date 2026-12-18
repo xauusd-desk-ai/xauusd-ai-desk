@@ -150,8 +150,8 @@
 
   <script>
     const SYMBOL_MAP = {
-      XAUUSD: { tv: 'OANDA:XAUUSD', label: 'XAUUSD (Gold)' },
-      BTCUSD: { tv: 'BINANCE:BTCUSDT', label: 'BTCUSD (Bitcoin)' }
+      XAUUSD: { tv: 'OANDA:XAUUSD', label: 'XAUUSD (Gold)', rangeHint: 'around $3,600-$3,850 (never 2000-era levels)' },
+      BTCUSD: { tv: 'BINANCE:BTCUSDT', label: 'BTCUSD (Bitcoin)', rangeHint: 'in current market range (check visible chart price)' }
     };
     let activeSymbol = 'XAUUSD';
 
@@ -163,9 +163,14 @@
     }
 
     function renderTV(sym) {
+      const switched = sym !== activeSymbol;
       activeSymbol = sym;
       const cfg = SYMBOL_MAP[sym];
       document.getElementById('symbol-badge').textContent = cfg.label;
+      if (switched) {
+        document.getElementById('hud').textContent = 'EMA 200: -- | RSI: --';
+      }
+
       const container = document.getElementById('tv-widget-container');
       container.innerHTML = '';
 
@@ -212,6 +217,32 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function formatLevelsReply(parsed) {
+      const levels = parsed.levels || null;
+      const lines = [parsed.response || 'Technical levels:'];
+
+      if (levels) {
+        lines.push(`\nEMA 200: ${levels.ema_200 ?? '--'} | RSI: ${levels.rsi_val ?? '--'}`);
+
+        if (Array.isArray(levels.liquidity_zones) && levels.liquidity_zones.length) {
+          lines.push('\nLiquidity Zones:');
+          levels.liquidity_zones.forEach(z => {
+            const side = z.type === 'buy_side' ? 'Buy-side' : 'Sell-side';
+            lines.push(`• ${side}: ${z.price} (${z.strength || 'medium'})`);
+          });
+        }
+
+        if (Array.isArray(levels.fvg) && levels.fvg.length) {
+          lines.push('\nFair Value Gaps (FVG):');
+          levels.fvg.forEach(g => {
+            lines.push(`• ${g.type}: ${g.bottom} – ${g.top}`);
+          });
+        }
+      }
+
+      return lines.join('\n');
+    }
+
     document.getElementById('composer').onsubmit = async (e) => {
       e.preventDefault();
       const promptEl = document.getElementById('prompt');
@@ -229,9 +260,12 @@
         return;
       }
 
-      const schemaPrompt = `Return ONLY valid JSON matching:
+      const cfg = SYMBOL_MAP[activeSymbol];
+      const schemaPrompt = `Date: 2026-12-18 (IST). Active symbol: ${cfg.tv}.
+Use realistic current market pricing (${cfg.rangeHint}). Do not cite 2023-2024 gold prices around 2000-2050.
+Return ONLY valid JSON matching:
 {"response":"string","levels":{"ema_200":number,"rsi_val":number,"liquidity_zones":[{"type":"buy_side|sell_side","price":number,"strength":"weak|medium|strong"}],"fvg":[{"type":"bullish|bearish","top":number,"bottom":number}]}}
-Active symbol: ${SYMBOL_MAP[activeSymbol].tv}. User prompt: ${prompt}`;
+User prompt: ${prompt}`;
 
       const models = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
       let res, data;
@@ -267,7 +301,7 @@ Active symbol: ${SYMBOL_MAP[activeSymbol].tv}. User prompt: ${prompt}`;
         const levels = parsed.levels || null;
         document.getElementById('hud').textContent =
           `EMA 200: ${levels?.ema_200 ?? '--'} | RSI: ${levels?.rsi_val ?? '--'}`;
-        appendMsg('ai', parsed.response || clean);
+        appendMsg('ai', formatLevelsReply(parsed));
       } catch {
         appendMsg('ai', `Raw reply (not JSON): ${raw || 'Empty response'}`);
       }
